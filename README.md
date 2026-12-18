@@ -48,3 +48,28 @@ CountOnMe/
 ├── login.html
 ├── treino.html
 └── README.md
+```
+
+## MVP safety and local testing
+
+The current login/register screens are a **demo only**, not authentication. Use fictional information. Records persist locally in the browser and are not private per account. Real authentication, RLS, and per-user persistence will be implemented in the backend phase.
+
+Existing valid storage keys are retained. Incompatible structured data is ignored until the next explicit write, when the original is preserved under a `countonme_recovery_*` key. Historical workout entries from older versions are not retroactively corrected.
+
+Run unit checks with Node.js:
+
+```sh
+node --test tests/core.test.cjs
+```
+
+For browser smoke tests (optional Python/Playwright development tooling):
+
+```sh
+python -m pip install playwright
+python -m playwright install chromium
+python -m http.server 8765
+# In a separate terminal:
+python tests/smoke.py
+```
+
+Set `COUNTONME_URL` to test a different HTTP server or `CHROMIUM_PATH` to use an existing Chromium executable. Use a test environment: the smoke test writes fictional records to its own browser context.

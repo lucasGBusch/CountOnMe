@@ -23,15 +23,16 @@ document.addEventListener('DOMContentLoaded', () => {
     formLogin.classList.add('hidden');
   });
 
-   formLogin.addEventListener('submit', (e) => {
-    e.preventDefault();
-    sessionStorage.setItem('countonme_auth', 'true');
-    window.location.href = 'dashboard.html';
-  });
+  function enterDemo(event) {
+    event.preventDefault();
+    try {
+      sessionStorage.setItem('countonme_auth', 'true');
+      window.location.href = 'dashboard.html';
+    } catch {
+      alert('Não foi possível iniciar a demonstração. Permita o armazenamento neste navegador.');
+    }
+  }
 
-  formRegister.addEventListener('submit', (e) => {
-    e.preventDefault();
-    sessionStorage.setItem('countonme_auth', 'true');
-    window.location.href = 'dashboard.html';
-  });
+  formLogin.addEventListener('submit', enterDemo);
+  formRegister.addEventListener('submit', enterDemo);
 });
