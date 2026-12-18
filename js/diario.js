@@ -1,4 +1,5 @@
-// 1. BASE DE ALIMENTOS GENÉRICOS (tipo: 'g' = por 100g | tipo: 'un' = por 1 unidade)
+const CM = window.CountOnMe;
+// 1. BASE DE ALIMENTOS GENÉRICOS (g / ml = por 100; un = por unidade)
 const ALIMENTOS_GENERICOS = {
     // FRUTAS
     banana_g: { nome: "Banana (100g)", tipo: "g", g: 100, kcal: 89, carbo: 22.8, prot: 1.1, gord: 0.3 },
@@ -55,14 +56,14 @@ const ALIMENTOS_GENERICOS = {
     atum_em_lata_em_agua: { nome: "Atum em Lata em Água (100g)", tipo: "g", g: 100, kcal: 116, carbo: 0.0, prot: 26.0, gord: 1.0 },
 
     // LATICÍNIOS E GORDURAS
-    leite_integral: { nome: "Leite Integral (100ml)", tipo: "g", g: 100, kcal: 61, carbo: 4.8, prot: 3.2, gord: 3.3 },
-    leite_desnatado: { nome: "Leite Desnatado (100ml)", tipo: "g", g: 100, kcal: 35, carbo: 5.0, prot: 3.4, gord: 0.2 },
+    leite_integral: { nome: "Leite Integral (100ml)", tipo: "ml", kcal: 61, carbo: 4.8, prot: 3.2, gord: 3.3 },
+    leite_desnatado: { nome: "Leite Desnatado (100ml)", tipo: "ml", kcal: 35, carbo: 5.0, prot: 3.4, gord: 0.2 },
     queijo_mucarela: { nome: "Queijo Muçarela (100g)", tipo: "g", g: 100, kcal: 300, carbo: 2.2, prot: 22.2, gord: 22.4 },
     queijo_minas_frescal: { nome: "Queijo Minas Frescal (100g)", tipo: "g", g: 100, kcal: 240, carbo: 3.0, prot: 17.0, gord: 18.0 },
     requeijao_cremoso: { nome: "Requeijão Cremoso (100g)", tipo: "g", g: 100, kcal: 257, carbo: 3.0, prot: 9.6, gord: 23.0 },
     iogurte_natural: { nome: "Iogurte Natural (100g)", tipo: "g", g: 100, kcal: 61, carbo: 4.7, prot: 3.5, gord: 3.3 },
     manteiga: { nome: "Manteiga (100g)", tipo: "g", g: 100, kcal: 717, carbo: 0.1, prot: 0.9, gord: 81.1 },
-    azeite_de_oliva: { nome: "Azeite de Oliva (100ml)", tipo: "g", g: 100, kcal: 884, carbo: 0.0, prot: 0.0, gord: 100.0 },
+    azeite_de_oliva: { nome: "Azeite de Oliva (100g)", tipo: "g", g: 100, kcal: 884, carbo: 0.0, prot: 0.0, gord: 100.0 },
     pasta_de_amendoim: { nome: "Pasta de Amendoim (100g)", tipo: "g", g: 100, kcal: 588, carbo: 20.0, prot: 25.0, gord: 50.0 },
 
     // PÃES E MASSAS
@@ -82,64 +83,60 @@ const NOMES_REFEICOES = {
 };
 
 
-// Retorna a data de hoje no formato AAAA-MM-DD (usada para isolar o diário por dia)
-function obterChaveDoDiaAtual() {
-    const hoje = new Date();
-    const ano = hoje.getFullYear();
-    const mes = String(hoje.getMonth() + 1).padStart(2, '0');
-    const dia = String(hoje.getDate()).padStart(2, '0');
-    return `${ano}-${mes}-${dia}`;
-}
+const validUnit = value => ['g', 'ml', 'un'].includes(value);
+const validMacro = value => CM.inRange(value, 0, 10000);
+const validFood = value => CM.isRecord(value) && CM.validText(value.nome, 120) && validUnit(value.tipo) &&
+    [value.carbo, value.prot, value.gord].every(validMacro) && (value.tipo === 'un' || value.carbo + value.prot + value.gord <= 100.01);
+const validCustomFoods = value => CM.isRecord(value) && Object.entries(value).every(([key, item]) => /^custom_\d+$/.test(key) && validFood(item));
+const validQuantity = value => CM.inRange(value, 0.1, 10000);
+const validLoggedFoods = value => Array.isArray(value) && value.every(item => CM.isRecord(item) &&
+    Number.isSafeInteger(item.id) && item.id > 0 && CM.validText(item.nome, 120) && validUnit(item.tipo) &&
+    (item.refeicao == null || Object.hasOwn(NOMES_REFEICOES, item.refeicao)) && validQuantity(item.quantidade) &&
+    [item.carbo, item.prot, item.gord, item.kcal].every(n => CM.inRange(n, 0, Number.MAX_SAFE_INTEGER)));
+let CHAVE_ALIMENTOS_HOJE = `my_logged_foods_${CM.todayKey()}`;
 
-const CHAVE_ALIMENTOS_HOJE = `my_logged_foods_${obterChaveDoDiaAtual()}`;
-
-
-// Busca a meta calórica calculada no Dashboard (TDEE + ajuste de bulk/cut), se existir
 function obterMetaDoDashboard() {
-    const dadosDashboard = JSON.parse(localStorage.getItem('fitDashboardData'));
-    if (dadosDashboard && dadosDashboard.tdee && !isNaN(dadosDashboard.tdee)) {
-        return parseInt(dadosDashboard.tdee);
-    }
-    return null;
+    const dados = CM.readJson('fitDashboardData', null, CM.validDashboard);
+    return dados && ['bulk', 'cut', 'maint'].includes(dados.type) && CM.validEnergy(dados.tdee) ? dados.tdee : null;
 }
 
-// Decide a meta calórica inicial: respeita edição manual do usuário no Diário,
-// senão puxa automaticamente a meta calculada no Dashboard, senão usa 2000 como padrão
 function definirMetaInicial() {
-    const editadoManualmente = localStorage.getItem('user_meta_kcal_manual') === 'true';
-
-    if (editadoManualmente) {
-        return parseInt(localStorage.getItem('user_meta_kcal')) || 2000;
-    }
-
-    const metaDashboard = obterMetaDoDashboard();
-    if (metaDashboard) {
-        localStorage.setItem('user_meta_kcal', metaDashboard);
-        return metaDashboard;
-    }
-
-    return parseInt(localStorage.getItem('user_meta_kcal')) || 2000;
+    const manual = Number(CM.readValue('user_meta_kcal'));
+    if (CM.readValue('user_meta_kcal_manual') === 'true' && CM.validEnergy(manual)) return manual;
+    return obterMetaDoDashboard();
 }
 
-
-// 2. ESTADO DA APLICAÇÃO
-let alimentosPersonalizados = JSON.parse(localStorage.getItem('my_custom_foods')) || {};
-let alimentosConsumidos = JSON.parse(localStorage.getItem(CHAVE_ALIMENTOS_HOJE)) || [];
+let alimentosPersonalizados = CM.readJson('my_custom_foods', {}, validCustomFoods);
+let alimentosConsumidos = CM.readJson(CHAVE_ALIMENTOS_HOJE, [], validLoggedFoods);
 let metaCaloricaTotal = definirMetaInicial();
+const validRatios = value => CM.isRecord(value) && [value.carbo, value.prot, value.gord].every(n => CM.inRange(n, 0, 100)) &&
+    Math.abs(value.carbo + value.prot + value.gord - 100) < 0.0001;
+let ratios = CM.readJson('macroRatios', { carbo: 50, prot: 40, gord: 10 }, validRatios);
+
+function atualizarDia() {
+    const key = `my_logged_foods_${CM.todayKey()}`;
+    if (key !== CHAVE_ALIMENTOS_HOJE) {
+        CHAVE_ALIMENTOS_HOJE = key;
+        alimentosConsumidos = CM.readJson(key, [], validLoggedFoods);
+    }
+}
 
 const CIRCUMFERENCE = 251.327; // 2 * PI * 40
 
 // 3. INICIALIZAÇÃO
 document.addEventListener('DOMContentLoaded', () => {
-      if (sessionStorage.getItem('countonme_auth') !== 'true') {
-        window.location.href = 'login.html';
-        return;
-    }
+      if (!CM.requireDemoSession()) return;
     
+    document.getElementById('pct-carbo').value = ratios.carbo;
+    document.getElementById('pct-protein').value = ratios.prot;
+    document.getElementById('pct-fat').value = ratios.gord;
     carregarOpcoesSelect();
     atualizarUnidadeBadge();
     atualizarDiarioUI();
     configurarEventos();
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) { atualizarDia(); atualizarDiarioUI(); }
+    });
 });
 
 // PREENCHE O DROPDOWN COM SUPORTE À BUSCA
@@ -223,31 +220,19 @@ function atualizarUnidadeBadge() {
         badge.textContent = 'un';
         if (inputGrams.value === '100') inputGrams.value = '1';
     } else {
-        badge.textContent = 'g';
+        badge.textContent = alimento.tipo;
         if (inputGrams.value === '1') inputGrams.value = '100';
     }
 }
 
 // CALCULA AS METAS DE MACROS COM BASE NAS PORCENTAGENS
 function calcularMetasMacros(totalKcal) {
-    const pctCarbo = parseFloat(document.getElementById('pct-carbo')?.value) || 0;
-    const pctProt  = parseFloat(document.getElementById('pct-protein')?.value) || 0;
-    const pctGord  = parseFloat(document.getElementById('pct-fat')?.value) || 0;
-
-    const warningEl = document.getElementById('pct-warning');
-    if (warningEl) {
-        if ((pctCarbo + pctProt + pctGord) !== 100) {
-            warningEl.classList.remove('hidden');
-        } else {
-            warningEl.classList.add('hidden');
-        }
-    }
-
+    const { carbo: pctCarbo, prot: pctProt, gord: pctGord } = ratios;
     return {
         pctCarbo, pctProt, pctGord,
-        carboGrams: Math.max(1, Math.round((totalKcal * (pctCarbo / 100)) / 4)),
-        protGrams:  Math.max(1, Math.round((totalKcal * (pctProt / 100)) / 4)),
-        gordGrams:  Math.max(1, Math.round((totalKcal * (pctGord / 100)) / 9))
+        carboGrams: totalKcal == null ? null : Math.round(totalKcal * pctCarbo / 400),
+        protGrams: totalKcal == null ? null : Math.round(totalKcal * pctProt / 400),
+        gordGrams: totalKcal == null ? null : Math.round(totalKcal * pctGord / 900)
     };
 }
 
@@ -257,11 +242,11 @@ function atualizarCirculo(circleId, pctTextId, consumido, meta) {
     const txtPct = document.getElementById(pctTextId);
     if (!circle || !txtPct) return;
 
-    const pct = Math.min((consumido / meta) * 100, 100);
+    const pct = meta > 0 ? Math.max(0, Math.min((consumido / meta) * 100, 100)) : 0;
     const offset = CIRCUMFERENCE - (pct / 100) * CIRCUMFERENCE;
 
     circle.style.strokeDashoffset = offset;
-    txtPct.textContent = `${Math.round(pct)}%`;
+    txtPct.textContent = meta > 0 ? `${Math.round(pct)}%` : '—';
 }
 
 // REFRESH COMPLETO NA INTERFACE
@@ -296,34 +281,24 @@ function atualizarDiarioUI() {
 
             const totalKcalGrupo = itensDoGrupo.reduce((acc, i) => acc + i.kcal, 0);
 
-            let htmlGrupo = `
-                <div class="meal-group">
-                    <div class="meal-group-header">
-                        <span class="meal-group-title">${NOMES_REFEICOES[key] || key}</span>
-                        <span class="meal-group-kcal">${Math.round(totalKcalGrupo)} kcal</span>
-                    </div>
-                    <ul class="meal-food-list">
-            `;
-
+            const group = document.createElement('div');
+            group.className = 'meal-group';
+            group.innerHTML = '<div class="meal-group-header"><span class="meal-group-title"></span><span class="meal-group-kcal"></span></div><ul class="meal-food-list"></ul>';
+            group.querySelector('.meal-group-title').textContent = NOMES_REFEICOES[key];
+            group.querySelector('.meal-group-kcal').textContent = `${Math.round(totalKcalGrupo)} kcal`;
+            const list = group.querySelector('ul');
             itensDoGrupo.forEach(item => {
-                const sulfix = item.tipo === 'un' ? 'un' : 'g';
-                htmlGrupo += `
-                    <li class="food-item">
-                        <div class="food-item-info">
-                            <strong>${item.nome} (${item.quantidade}${sulfix})</strong>
-                            <small>Carbo: ${item.carbo.toFixed(1)}g | Prot: ${item.prot.toFixed(1)}g | Gord: ${item.gord.toFixed(1)}g — ${item.kcal} kcal</small>
-                        </div>
-                        <button class="btn-delete-item" onclick="removerAlimento(${item.id})">✕</button>
-                    </li>
-                `;
+                const li = document.createElement('li');
+                li.className = 'food-item';
+                li.innerHTML = '<div class="food-item-info"><strong></strong><small></small></div><button class="btn-delete-item" type="button" aria-label="Remover alimento">✕</button>';
+                li.querySelector('strong').textContent = `${item.nome} (${item.quantidade}${item.tipo})`;
+                li.querySelector('small').textContent = `Carbo: ${item.carbo.toFixed(1)}g | Prot: ${item.prot.toFixed(1)}g | Gord: ${item.gord.toFixed(1)}g — ${item.kcal} kcal`;
+                li.querySelector('button').addEventListener('click', () => removerAlimento(item.id));
+                list.appendChild(li);
             });
-
-            htmlGrupo += `</ul></div>`;
-            listEl.innerHTML += htmlGrupo;
+            listEl.appendChild(group);
         });
     }
-
-    localStorage.setItem(CHAVE_ALIMENTOS_HOJE, JSON.stringify(alimentosConsumidos));
 
     // Atualiza badges e legendas
     const currentKcalEl = document.getElementById('current-kcal');
@@ -339,13 +314,13 @@ function atualizarDiarioUI() {
     if (dotFats) dotFats.textContent = `Gorduras (${metas.pctGord}%)`;
 
     const txtCarbsProg = document.getElementById('txt-carbs-progress');
-    if (txtCarbsProg) txtCarbsProg.textContent = `${Math.round(totCarbo)}g / ${metas.carboGrams}g`;
+    if (txtCarbsProg) txtCarbsProg.textContent = `${Math.round(totCarbo)}g / ${metas.carboGrams == null ? "—" : `${metas.carboGrams}g`}`;
 
     const txtProtProg = document.getElementById('txt-protein-progress');
-    if (txtProtProg) txtProtProg.textContent = `${Math.round(totProt)}g / ${metas.protGrams}g`;
+    if (txtProtProg) txtProtProg.textContent = `${Math.round(totProt)}g / ${metas.protGrams == null ? "—" : `${metas.protGrams}g`}`;
 
     const txtFatsProg = document.getElementById('txt-fats-progress');
-    if (txtFatsProg) txtFatsProg.textContent = `${Math.round(totGord)}g / ${metas.gordGrams}g`;
+    if (txtFatsProg) txtFatsProg.textContent = `${Math.round(totGord)}g / ${metas.gordGrams == null ? "—" : `${metas.gordGrams}g`}`;
 
     atualizarCirculo('circle-carbs', 'txt-carbs-pct', totCarbo, metas.carboGrams);
     atualizarCirculo('circle-protein', 'txt-protein-pct', totProt, metas.protGrams);
@@ -354,16 +329,17 @@ function atualizarDiarioUI() {
 
 // ADICIONAR ALIMENTO
 function adicionarAlimento() {
+    atualizarDia();
     const select = document.getElementById('select-food');
     const inputGrams = document.getElementById('input-grams');
     const selectMeal = document.getElementById('select-meal');
     const errorEl = document.getElementById('add-food-error');
 
     const val = select.value;
-    const qty = parseFloat(inputGrams.value);
+    const qty = Number(inputGrams.value);
     const refeicao = selectMeal ? selectMeal.value : 'cafe';
 
-    if (!val || isNaN(qty) || qty <= 0) {
+    if (!val || !validQuantity(qty) || !Object.hasOwn(NOMES_REFEICOES, refeicao)) {
         if (errorEl) errorEl.classList.remove('hidden');
         return;
     }
@@ -373,29 +349,29 @@ function adicionarAlimento() {
     const alimentoBase = obterAlimentoSelecionado(val);
     if (!alimentoBase) return;
 
-    const fator = alimentoBase.tipo === 'un' ? qty : qty / 100;
-
     const item = {
         id: Date.now(),
         nome: alimentoBase.nome,
         refeicao: refeicao,
         quantidade: qty,
         tipo: alimentoBase.tipo,
-        carbo: alimentoBase.carbo * fator,
-        prot: alimentoBase.prot * fator,
-        gord: alimentoBase.gord * fator,
-        kcal: Math.round(((alimentoBase.carbo * 4) + (alimentoBase.prot * 4) + (alimentoBase.gord * 9)) * fator)
+        ...CM.foodPortion(alimentoBase, qty)
     };
 
-    alimentosConsumidos.push(item);
+    const updated = [...alimentosConsumidos, item];
+    if (!CM.writeJson(CHAVE_ALIMENTOS_HOJE, updated)) return;
+    alimentosConsumidos = updated;
     atualizarDiarioUI();
 }
 
 // REMOVER ALIMENTO DO DIÁRIO (DISPONÍVEL NO ESCOPO GLOBAL)
-window.removerAlimento = function(id) {
-    alimentosConsumidos = alimentosConsumidos.filter(item => item.id !== id);
+function removerAlimento(id) {
+    atualizarDia();
+    const updated = alimentosConsumidos.filter(item => item.id !== id);
+    if (!CM.writeJson(CHAVE_ALIMENTOS_HOJE, updated)) return;
+    alimentosConsumidos = updated;
     atualizarDiarioUI();
-};
+}
 
 // EVENTOS DA PÁGINA
 function configurarEventos() {
@@ -407,18 +383,28 @@ function configurarEventos() {
     });
 
     ['pct-carbo', 'pct-protein', 'pct-fat'].forEach(id => {
-        document.getElementById(id)?.addEventListener('input', atualizarDiarioUI);
+        document.getElementById(id)?.addEventListener('input', () => {
+            const inputs = ['pct-carbo', 'pct-protein', 'pct-fat'].map(key => document.getElementById(key));
+            const next = { carbo: Number(inputs[0].value), prot: Number(inputs[1].value), gord: Number(inputs[2].value) };
+            const valid = inputs.every(input => input.value !== '') && validRatios(next);
+            document.getElementById('pct-warning').classList.toggle('hidden', valid);
+            if (!valid) return;
+            if (CM.writeJson('macroRatios', next)) ratios = next;
+            atualizarDiarioUI();
+        });
     });
 
     const inputMeta = document.getElementById('input-meta-kcal');
     if (inputMeta) {
-        inputMeta.value = metaCaloricaTotal;
-        inputMeta.addEventListener('input', (e) => {
-            const val = parseInt(e.target.value) || 0;
-            if (val > 0) {
+        inputMeta.value = metaCaloricaTotal ?? '';
+        inputMeta.addEventListener('change', event => {
+            const val = Number(event.target.value);
+            if (!CM.validEnergy(val) || !event.target.checkValidity()) {
+                event.target.value = metaCaloricaTotal ?? '';
+                return;
+            }
+            if (CM.writeValue('user_meta_kcal', val) && CM.writeValue('user_meta_kcal_manual', 'true')) {
                 metaCaloricaTotal = val;
-                localStorage.setItem('user_meta_kcal', metaCaloricaTotal);
-                localStorage.setItem('user_meta_kcal_manual', 'true');
                 atualizarDiarioUI();
             }
         });
@@ -446,14 +432,20 @@ function configurarEventos() {
         
         const nome = document.getElementById('custom-name').value.trim();
         const tipo = document.getElementById('custom-type').value;
-        const carbo = parseFloat(document.getElementById('custom-carbo').value) || 0;
-        const prot = parseFloat(document.getElementById('custom-prot').value) || 0;
-        const gord = parseFloat(document.getElementById('custom-gord').value) || 0;
+        const carbo = Number(document.getElementById('custom-carbo').value);
+        const prot = Number(document.getElementById('custom-prot').value);
+        const gord = Number(document.getElementById('custom-gord').value);
 
         const key = 'custom_' + Date.now();
-        alimentosPersonalizados[key] = { nome, tipo, carbo, prot, gord };
-
-        localStorage.setItem('my_custom_foods', JSON.stringify(alimentosPersonalizados));
+        const food = { nome, tipo, carbo, prot, gord };
+        if (!validFood(food)) {
+            document.getElementById('custom-food-error').textContent = 'Confira o nome, a unidade e os valores nutricionais. Para 100g/100ml, a soma dos macros não pode superar 100g.';
+            return;
+        }
+        const updated = { ...alimentosPersonalizados, [key]: food };
+        if (!CM.writeJson('my_custom_foods', updated)) return;
+        alimentosPersonalizados = updated;
+        document.getElementById('custom-food-error').textContent = '';
 
         carregarOpcoesSelect();
         const select = document.getElementById('select-food');

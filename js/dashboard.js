@@ -1,8 +1,6 @@
 document.addEventListener('DOMContentLoaded', () => {
-    if (sessionStorage.getItem('countonme_auth') !== 'true') {
-        window.location.href = 'login.html';
-        return;
-    }
+    const CM = window.CountOnMe;
+    if (!CM.requireDemoSession()) return;
 
     // 1. SELEÇÃO DE ELEMENTOS DO DOM (IDs Corrigidos)
     const calcForm = document.getElementById('calculator-form');
@@ -24,9 +22,25 @@ document.addEventListener('DOMContentLoaded', () => {
     const statusTdee = document.getElementById('status-tdee');
     const badgeGoal = document.getElementById('badge-goal');
 
+    const result = document.getElementById('calculation-result');
+    const error = document.getElementById('calc-error');
+    let profile = CM.readJson('fitDashboardData', null, CM.validDashboard);
+    if (profile && ['imc', 'tmb'].includes(profile.type)) {
+        // Legacy IMC/TMB submissions wrongly stored an estimated TDEE as a goal.
+        profile = { ...profile, tdee: null };
+    }
+
     // 2. FUNÇÕES DA MODAL
     function openModal() {
         if (calcModal) calcModal.classList.add('active');
+        if (error) error.textContent = '';
+        if (profile) {
+            document.getElementById('calc-weight').value = profile.weight;
+            document.getElementById('calc-height').value = profile.height;
+            if (CM.validAge(profile.age)) document.getElementById('calc-age').value = profile.age;
+            if (['male', 'female'].includes(profile.gender)) document.getElementById('calc-gender').value = profile.gender;
+            if ([1.2, 1.375, 1.55, 1.725, 1.9].includes(profile.activity)) document.getElementById('calc-activity').value = profile.activity;
+        }
     }
 
     function closeModal() {
@@ -34,6 +48,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     if (btnCloseModal) btnCloseModal.addEventListener('click', closeModal);
+
+    document.addEventListener('keydown', event => { if (event.key === 'Escape') closeModal(); });
 
     // Fechar ao clicar fora do conteúdo da modal
     window.addEventListener('click', (e) => {
@@ -72,6 +88,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 activityFields.forEach(el => el.classList.remove('hidden'));
             }
 
+            document.getElementById('calc-age').required = toolType !== 'imc';
             openModal();
         });
     });
@@ -81,46 +98,50 @@ document.addEventListener('DOMContentLoaded', () => {
         calcForm.addEventListener('submit', (e) => {
             e.preventDefault();
 
-            const weight = parseFloat(document.getElementById('calc-weight').value);
-            const heightCm = parseFloat(document.getElementById('calc-height').value);
-            const heightM = heightCm / 100;
-            const age = parseInt(document.getElementById('calc-age').value) || 25;
+            const weight = Number(document.getElementById('calc-weight').value);
+            const heightCm = Number(document.getElementById('calc-height').value);
+            const age = Number(document.getElementById('calc-age').value);
             const gender = document.getElementById('calc-gender').value;
-            const activity = parseFloat(document.getElementById('calc-activity').value) || 1.55;
-            const type = calcTypeInput ? calcTypeInput.value : 'maint';
-
-            // Cálculo do IMC
-            const imc = (weight / (heightM * heightM)).toFixed(1);
-
-            // Cálculo da TMB / TDEE (Mifflin-St Jeor)
-            let tmb = (10 * weight) + (6.25 * heightCm) - (5 * age);
-            tmb = (gender === 'male') ? tmb + 5 : tmb - 161;
-            let tdee = Math.round(tmb * activity);
-
-            // Ajuste pelo objetivo
-            if (type === 'bulk') {
-                tdee += 350;
-            } else if (type === 'cut') {
-                tdee -= 450;
+            const activity = Number(document.getElementById('calc-activity').value);
+            const type = calcTypeInput.value;
+            if (!CM.validWeight(weight) || !CM.validHeight(heightCm) || !['imc', 'tmb', 'bulk', 'cut'].includes(type) ||
+                (type !== 'imc' && (!CM.validAge(age) || !['male', 'female'].includes(gender))) ||
+                (['bulk', 'cut'].includes(type) && ![1.2, 1.375, 1.55, 1.725, 1.9].includes(activity))) {
+                error.textContent = 'Confira os valores informados. As estimativas de energia destinam-se a adultos.';
+                return;
             }
 
-            // Criar objeto de dados
-            const userData = {
-                weight: weight,
-                height: heightCm,
-                age: age,
-                gender: gender,
-                activity: activity,
-                type: type,
-                imc: imc,
-                tdee: tdee
-            };
-
-            // Salvar no localStorage
-            localStorage.setItem('fitDashboardData', JSON.stringify(userData));
-
-            // Atualizar interface
-            renderData(userData);
+            const imc = CM.bmi(weight, heightCm);
+            const userData = { ...profile, weight, height: heightCm, imc, type: profile?.type || 'imc' };
+            let message = `IMC estimado: ${imc.toFixed(1)}. Não é um diagnóstico.`;
+            if (type !== 'imc') {
+                const tmbRaw = CM.bmr(weight, heightCm, age, gender);
+                const tmb = Math.round(tmbRaw);
+                if (!CM.validEnergy(tmb)) {
+                    error.textContent = 'Não foi possível estimar a TMB com esses dados.';
+                    return;
+                }
+                Object.assign(userData, { age, gender, tmb });
+                message = `TMB estimada: ${tmb.toLocaleString('pt-BR')} kcal/dia. A TMB não é uma meta alimentar.`;
+                if (type === 'bulk' || type === 'cut') {
+                    const tdee = Math.round(tmbRaw * activity);
+                    // Preserve the existing estimated adjustment, without applying it as a prescription.
+                    const estimate = tdee + (type === 'bulk' ? 350 : -450);
+                    if (!CM.validEnergy(estimate) || estimate < tmb) {
+                        error.textContent = 'A estimativa está fora dos limites de cálculo do aplicativo. Revise os dados.';
+                        return;
+                    }
+                    Object.assign(userData, { activity, type, tdee: estimate });
+                    message = 'Estimativa calculada. Não substitui orientação nutricional individualizada.';
+                } else if (!profile || ['imc', 'tmb'].includes(profile.type)) {
+                    userData.type = 'tmb';
+                    userData.tdee = null;
+                }
+            }
+            if (!CM.writeJson('fitDashboardData', userData)) return;
+            profile = userData;
+            renderData(profile);
+            result.textContent = message;
 
             // Fechar Modal
             closeModal();
@@ -128,88 +149,32 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     // 5. FUNÇÃO PARA RENDERIZAR OS DADOS NA TELA
-    function renderData(data) {
-        if (valWeight) valWeight.textContent = Number(data.weight).toFixed(1);
-        if (valImc) valImc.textContent = data.imc;
-        if (valTdee) valTdee.textContent = `${data.tdee.toLocaleString('pt-BR')} kcal`;
-
-        // Atualizar IMC Status
-        if (statusImc) {
-            if (data.imc < 18.5) statusImc.textContent = 'Abaixo do Peso';
-            else if (data.imc < 24.9) statusImc.textContent = 'Peso Normal';
-            else if (data.imc < 29.9) statusImc.textContent = 'Sobrepeso';
-            else statusImc.textContent = 'Obesidade';
-        }
-
-        // Atualizar Objetivo e Badge
-        if (data.type === 'bulk') {
-            if (badgeGoal) {
-                badgeGoal.textContent = '🔥 Bulk (+350 kcal)';
-                badgeGoal.className = 'badge-goal badge-bulk';
-            }
-            if (statusWeight) statusWeight.textContent = `↑ Meta: ${(data.weight + 4).toFixed(1)}kg (Ganho)`;
-            if (statusTdee) statusTdee.textContent = 'Foco: Ganho de Massa Muscular';
-
-        } else if (data.type === 'cut') {
-            if (badgeGoal) {
-                badgeGoal.textContent = '✂️ Cut (-450 kcal)';
-                badgeGoal.className = 'badge-goal badge-cut';
-            }
-            if (statusWeight) statusWeight.textContent = `↓ Meta: ${(data.weight - 4).toFixed(1)}kg (Perda)`;
-            if (statusTdee) statusTdee.textContent = 'Foco: Definição & Perda de Gordura';
-
-        } else {
-            if (badgeGoal) {
-                badgeGoal.textContent = '⚡ Manutenção';
-                badgeGoal.className = 'badge-goal badge-maint';
-            }
-            if (statusWeight) statusWeight.textContent = `= Meta: Manter ${Number(data.weight).toFixed(1)}kg`;
-            if (statusTdee) statusTdee.textContent = 'Foco: Manter Peso & Energia';
-        }
+    function renderData(data, latestWeight) {
+        const weight = latestWeight ?? data?.weight;
+        valWeight.textContent = CM.validWeight(weight) ? weight.toFixed(1) : '—';
+        statusWeight.textContent = CM.validWeight(weight) ? 'Último peso registrado' : 'Registre seu peso';
+        const imc = data && CM.validWeight(weight) ? CM.bmi(weight, data.height) : null;
+        valImc.textContent = Number.isFinite(imc) ? imc.toFixed(1) : '—';
+        statusImc.textContent = Number.isFinite(imc) ? CM.bmiLabel(imc) : 'Informe peso e altura';
+        const hasGoal = data && ['bulk', 'cut', 'maint'].includes(data.type) && CM.validEnergy(data.tdee);
+        valTdee.textContent = hasGoal ? data.tdee.toLocaleString('pt-BR') : '—';
+        statusTdee.textContent = hasGoal ? 'Estimativa, não uma prescrição' : 'Nenhuma estimativa de meta salva';
+        const goal = hasGoal ? data.type : 'maint';
+        badgeGoal.className = `badge-goal badge-${goal}`;
+        badgeGoal.textContent = hasGoal ? ({ bulk: '🔥 Bulk', cut: '✂️ Cut', maint: '⚡ Manutenção' })[goal] : 'Sem meta';
     }
 
-    // 6. CARREGAR DADOS SALVOS DO LOCALSTORAGE
-    function loadSavedData() {
-        const savedData = localStorage.getItem('fitDashboardData');
-        if (savedData) {
-            const data = JSON.parse(savedData);
-            renderData(data);
-        }
-    }
-
-    loadSavedData();
+    renderData(profile);
     inicializarHistoricoDePeso();
 
-    // 7. LOGOUT
-    const btnLogout = document.getElementById('btn-logout');
-    if (btnLogout) {
-          btnLogout.addEventListener('click', (e) => {
-            e.preventDefault();
-            sessionStorage.removeItem('countonme_auth');
-            window.location.href = 'login.html';
-        });
-    }
-
     // 8. HISTÓRICO DE PESO
-    function obterChaveDoDiaAtual() {
-        const hoje = new Date();
-        const ano = hoje.getFullYear();
-        const mes = String(hoje.getMonth() + 1).padStart(2, '0');
-        const dia = String(hoje.getDate()).padStart(2, '0');
-        return `${ano}-${mes}-${dia}`;
-    }
-
     function carregarHistoricoDePeso() {
-        return JSON.parse(localStorage.getItem('weightHistory')) || [];
-    }
-
-    function salvarHistoricoDePeso(historico) {
-        localStorage.setItem('weightHistory', JSON.stringify(historico));
+        return CM.readJson('weightHistory', [], CM.validWeightHistory).sort((a, b) => a.date.localeCompare(b.date));
     }
 
     function registrarPesoDeHoje(pesoValor) {
         let historico = carregarHistoricoDePeso();
-        const hoje = obterChaveDoDiaAtual();
+        const hoje = CM.todayKey();
 
         // Se já existe um registro de hoje, atualiza em vez de duplicar
         const indiceExistente = historico.findIndex(item => item.date === hoje);
@@ -220,8 +185,14 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         historico.sort((a, b) => a.date.localeCompare(b.date));
-        salvarHistoricoDePeso(historico);
+        if (!CM.writeJson('weightHistory', historico)) return false;
+        if (profile) {
+            const updated = { ...profile, weight: pesoValor, imc: CM.bmi(pesoValor, profile.height) };
+            if (CM.writeJson('fitDashboardData', updated)) profile = updated;
+        }
+        renderData(profile, pesoValor);
         renderizarHistoricoDePeso(historico);
+        return true;
     }
 
     function renderizarHistoricoDePeso(historico) {
@@ -253,7 +224,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (referencia) {
             const diferenca = (maisRecente.weight - referencia.weight).toFixed(1);
             const sinal = diferenca >= 0 ? '+' : '';
-            resumo.textContent = `${sinal}${diferenca}kg nos últimos 7 dias (de ${referencia.date} até ${maisRecente.date})`;
+            const dias = Math.round((new Date(maisRecente.date) - new Date(referencia.date)) / 86400000);
+            resumo.textContent = `${sinal}${diferenca}kg em ${dias} dias (de ${referencia.date} até ${maisRecente.date})`;
         } else {
             resumo.textContent = `Peso atual: ${maisRecente.weight.toFixed(1)}kg — ainda sem 7 dias de histórico pra calcular tendência`;
         }
@@ -262,6 +234,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function inicializarHistoricoDePeso() {
         const historico = carregarHistoricoDePeso();
         renderizarHistoricoDePeso(historico);
+        if (!profile && historico.length) renderData(null, historico.at(-1).weight);
 
         const formLogWeight = document.getElementById('form-log-weight');
         const inputTodayWeight = document.getElementById('input-today-weight');
@@ -269,11 +242,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (formLogWeight) {
             formLogWeight.addEventListener('submit', (e) => {
                 e.preventDefault();
-                const peso = parseFloat(inputTodayWeight.value);
-                if (!peso || peso <= 0) return;
-
-                registrarPesoDeHoje(peso);
-                formLogWeight.reset();
+                const peso = Number(inputTodayWeight.value);
+                if (!CM.validWeight(peso)) return;
+                if (registrarPesoDeHoje(peso)) formLogWeight.reset();
             });
         }
     }

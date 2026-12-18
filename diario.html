@@ -68,11 +68,11 @@
             <div class="card-header">
                 <div>
                     <h3 class="card-title">Diário Alimentar & Dashboard</h3>
-                    <span class="card-subtitle">Ajuste suas metas e acompanhe seus macronutrientes</span>
+                    <span class="card-subtitle">Acompanhe seus registros e defina suas próprias metas</span>
                 </div>
                 <div class="badge-macro-total">
                     <span id="current-kcal">0</span> /
-                    <input type="number" id="input-meta-kcal" value="2000" min="500" max="10000" step="50" class="input-meta">
+                    <input type="number" id="input-meta-kcal" placeholder="Meta" min="1" max="10000" step="1" aria-label="Meta calórica definida por você" class="input-meta">
                     <span>kcal</span>
                 </div>
             </div>
@@ -162,24 +162,24 @@
 
                 <!-- Campo de Busca Rápida -->
                 <div class="search-box-wrapper">
-                    <input type="text" id="input-search-food" placeholder="🔍 Buscar alimento na lista..." class="input-text input-search">
+                    <input type="text" id="input-search-food" aria-label="Buscar alimento" placeholder="🔍 Buscar alimento na lista..." class="input-text input-search">
                 </div>
 
                 <div class="food-controls">
                     <!-- Seletor do Tipo de Refeição -->
-                    <select id="select-meal" class="input-select select-meal">
+                    <select id="select-meal" aria-label="Refeição" class="input-select select-meal">
                         <option value="cafe">☕ Café da Manhã</option>
                         <option value="almoco">🍲 Almoço</option>
                         <option value="jantar">🌙 Jantar</option>
                         <option value="lanche">🍎 Lanches / Outros</option>
                     </select>
 
-                    <select id="select-food" class="input-select">
+                    <select id="select-food" aria-label="Alimento" class="input-select">
                         <!-- Preenchido via JS -->
                     </select>
 
                     <div class="input-qty-wrapper">
-                        <input type="number" id="input-grams" placeholder="Qtd" value="100" min="1" class="input-num">
+                        <input type="number" id="input-grams" placeholder="Qtd" value="100" min="0.1" max="10000" step="0.1" aria-label="Quantidade de alimento" class="input-num">
                         <span id="unit-badge" class="unit-badge">g</span>
                     </div>
 
@@ -213,33 +213,35 @@
 
             <form id="form-custom-food" class="modal-form">
                 <div class="form-group">
-                    <label>Nome do Alimento:</label>
-                    <input type="text" id="custom-name" placeholder="Ex: Pão de Forma / Whey Protein" required class="input-text">
+                    <label for="custom-name">Nome do Alimento:</label>
+                    <input type="text" id="custom-name" maxlength="120" placeholder="Ex: Pão de Forma / Whey Protein" required class="input-text">
                 </div>
 
                 <div class="form-group">
-                    <label>Tipo de Medida:</label>
+                    <label for="custom-type">Tipo de Medida:</label>
                     <select id="custom-type" class="input-select">
                         <option value="g">Por Gramas (Tabela para 100g)</option>
+                        <option value="ml">Por Mililitros (Tabela para 100ml)</option>
                         <option value="un">Por Unidade / Fatia / Colher (Tabela para 1 item)</option>
                     </select>
                 </div>
 
                 <div class="form-row">
                     <div class="form-group">
-                        <label>Carbo (g):</label>
+                        <label for="custom-carbo">Carbo (g):</label>
                         <input type="number" id="custom-carbo" step="0.1" value="0" min="0" required class="input-num-modal">
                     </div>
                     <div class="form-group">
-                        <label>Proteína (g):</label>
+                        <label for="custom-prot">Proteína (g):</label>
                         <input type="number" id="custom-prot" step="0.1" value="0" min="0" required class="input-num-modal">
                     </div>
                     <div class="form-group">
-                        <label>Gordura (g):</label>
+                        <label for="custom-gord">Gordura (g):</label>
                         <input type="number" id="custom-gord" step="0.1" value="0" min="0" required class="input-num-modal">
                     </div>
                 </div>
 
+                <p id="custom-food-error" role="alert"></p>
                 <div class="modal-actions">
                     <button type="button" id="btn-cancel-modal" class="btn-secondary">Cancelar</button>
                     <button type="submit" class="btn-primary">Salvar Alimento</button>
@@ -248,37 +250,8 @@
         </div>
     </div>
 
+    <script src="js/core.js"></script>
     <script src="js/diario.js"></script>
-    <script>
-        // Controla apenas abrir/fechar a sidebar — não mexe na lógica do diario.js
-        (function () {
-            const toggleBtn = document.getElementById('sidebar-toggle');
-            const sidebar = document.getElementById('sidebar');
-            const backdrop = document.getElementById('sidebar-backdrop');
-
-            function setOpen(open) {
-                sidebar.classList.toggle('open', open);
-                backdrop.classList.toggle('open', open);
-                toggleBtn.classList.toggle('open', open);
-                toggleBtn.setAttribute('aria-expanded', open);
-            }
-
-            toggleBtn.addEventListener('click', () => {
-                setOpen(!sidebar.classList.contains('open'));
-            });
-
-            backdrop.addEventListener('click', () => setOpen(false));
-
-            document.addEventListener('keydown', (e) => {
-                if (e.key === 'Escape') setOpen(false);
-            });
-
-            // Fecha a sidebar ao escolher um item de navegação
-            sidebar.querySelectorAll('.nav-item, .btn-logout').forEach((link) => {
-                link.addEventListener('click', () => setOpen(false));
-            });
-        })();
-    </script>
 </body>
 
 </html>

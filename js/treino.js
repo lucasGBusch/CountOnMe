@@ -1,79 +1,61 @@
-// Estado Inicial
+const CM = window.CountOnMe;
 let activeTab = 'a';
 let timerInterval = null;
-
-// Retorna a data de hoje no formato AAAA-MM-DD (usada pra resetar sessões de treino)
-function obterChaveDoDiaAtual() {
-    const hoje = new Date();
-    const ano = hoje.getFullYear();
-    const mes = String(hoje.getMonth() + 1).padStart(2, '0');
-    const dia = String(hoje.getDate()).padStart(2, '0');
-    return `${ano}-${mes}-${dia}`;
-}
+const TABS = ['a', 'b', 'c'];
+const validSets = value => Number.isInteger(value) && CM.inRange(value, 1, 10);
+const validLoad = value => CM.inRange(value, 0, 1000);
+const validId = value => Number.isSafeInteger(value) && value > 0;
+const validExercise = item => CM.isRecord(item) && validId(item.id) && CM.validText(item.name, 120) &&
+    validLoad(item.weight) && validSets(item.sets) && CM.validText(item.reps, 40) &&
+    (item.completedSets == null || (Array.isArray(item.completedSets) && item.completedSets.length <= 10 && item.completedSets.every(value => typeof value === 'boolean'))) &&
+    (item.lastSessionDate == null || CM.validDate(item.lastSessionDate)) &&
+    (item.history == null || (Array.isArray(item.history) && item.history.every(record => CM.isRecord(record) && CM.validDate(record.date) && validLoad(record.weight))));
+const validWorkout = value => CM.isRecord(value) && TABS.every(tab => Array.isArray(value[tab]) && value[tab].every(validExercise));
+const validTabs = value => CM.isRecord(value) && TABS.every(tab => CM.isRecord(value[tab]) && CM.validText(value[tab].title, 60) && CM.validText(value[tab].sub, 100));
 
 function resetarSessoesAntigas() {
-    const hoje = obterChaveDoDiaAtual();
+    const hoje = CM.todayKey();
     let houveMudanca = false;
-
-    ['a', 'b', 'c'].forEach(tab => {
-        workouts[tab] = workouts[tab].map(item => {
-            if (item.lastSessionDate !== hoje) {
-                houveMudanca = true;
-
-                const historico = item.history || [];
-                // só registra no histórico se já existia uma sessão anterior de verdade
-                if (item.lastSessionDate) {
-                    historico.push({ date: item.lastSessionDate, weight: item.weight });
-                }
-
-                return {
-                    ...item,
-                    completedSets: new Array(parseInt(item.sets) || 4).fill(false),
-                    lastSessionDate: hoje,
-                    history: historico
-                };
-            }
-            return item;
+    const updated = {};
+    TABS.forEach(tab => {
+        updated[tab] = workouts[tab].map(item => {
+            const next = CM.rolloverExercise(item, hoje);
+            if (next !== item) houveMudanca = true;
+            return next;
         });
     });
-
-    if (houveMudanca) saveData();
+    if (houveMudanca) {
+        workouts = updated;
+        saveData();
+    }
 }
 
-// Gera o HTML da lista de histórico de um exercício, com a diferença vs sessão anterior
-function gerarHtmlHistorico(item) {
+// Monta o histórico usando texto, nunca HTML vindo do armazenamento.
+function createHistory(item) {
     const historico = item.history || [];
-
-    if (historico.length === 0) {
-        return '<p class="exercise-history-empty">Ainda sem histórico de sessões anteriores.</p>';
-    }
-
-    let html = '<ul class="exercise-history-list">';
+    const element = document.createElement(historico.length ? 'ul' : 'p');
+    element.className = historico.length ? 'exercise-history-list' : 'exercise-history-empty';
+    if (!historico.length) element.textContent = 'Ainda sem histórico de sessões anteriores.';
     historico.forEach((registro, index) => {
         let deltaTexto = '';
         if (index > 0) {
             const delta = registro.weight - historico[index - 1].weight;
-            const sinal = delta >= 0 ? '+' : '';
-            deltaTexto = ` (${sinal}${delta.toFixed(1)}kg)`;
+            deltaTexto = ` (${delta >= 0 ? '+' : ''}${delta.toFixed(1)}kg)`;
         }
-        html += `<li>${registro.date} — ${registro.weight}kg${deltaTexto}</li>`;
+        const li = document.createElement('li');
+        li.textContent = `${registro.date} — ${registro.weight}kg${deltaTexto}`;
+        element.appendChild(li);
     });
-    html += '</ul>';
-
-    return html;
+    return element;
 }
 
-let tabNames = JSON.parse(localStorage.getItem('tabNames')) || {
+let tabNames = CM.readJson('tabNames', {
     a: { title: 'Treino A', sub: 'Peito / Tríceps' },
     b: { title: 'Treino B', sub: 'Costas / Bíceps' },
     c: { title: 'Treino C', sub: 'Pernas / Ombros' }
-};
+}, validTabs);
 
-let workouts = JSON.parse(localStorage.getItem('workoutData')) || {
-    a: [],
-    b: [],
-    c: []
-};
+let workouts = CM.readJson('workoutData', { a: [], b: [], c: [] }, validWorkout);
 
 // Elementos do DOM
 const tabButtons = document.querySelectorAll('.tab-btn');
@@ -107,10 +89,7 @@ const btnEditTabName = document.getElementById('btn-edit-tab-name');
 
 // Carregamento
 document.addEventListener('DOMContentLoaded', () => {
-     if (sessionStorage.getItem('countonme_auth') !== 'true') {
-        window.location.href = 'login.html';
-        return;
-    }
+     if (!CM.requireDemoSession()) return;
 
     updateTabLabelsUI();
     setupTabListeners();
@@ -119,11 +98,14 @@ document.addEventListener('DOMContentLoaded', () => {
     setupTimer();
     resetarSessoesAntigas();
     renderExercises();
+    document.addEventListener('visibilitychange', () => {
+        if (!document.hidden) { resetarSessoesAntigas(); renderExercises(); }
+    });
 });
 
 // Atualiza os nomes das abas na tela
 function updateTabLabelsUI() {
-    ['a', 'b', 'c'].forEach(tab => {
+    TABS.forEach(tab => {
         document.getElementById(`tab-title-${tab}`).textContent = tabNames[tab].title;
         document.getElementById(`tab-sub-${tab}`).textContent = tabNames[tab].sub;
     });
@@ -149,15 +131,23 @@ function setupFormListener() {
     formAdd.addEventListener('submit', (e) => {
         e.preventDefault();
 
-        const setsNum = parseInt(exerciseSetsInput.value) || 4;
-         const newExercise = {
+        const setsNum = Number(exerciseSetsInput.value);
+        const name = exerciseNameInput.value.trim();
+        const weight = Number(exerciseWeightInput.value);
+        const reps = exerciseRepsInput.value.trim();
+        if (exerciseWeightInput.value === '' || !validSets(setsNum) || !validLoad(weight) || !CM.validText(name, 120) || !CM.validText(reps, 40)) {
+            alert('Informe nome, carga, séries e repetições válidos.');
+            return;
+        }
+        resetarSessoesAntigas();
+        const newExercise = {
             id: Date.now(),
-            name: exerciseNameInput.value.trim(),
-            weight: parseFloat(exerciseWeightInput.value) || 0,
+            name,
+            weight,
             sets: setsNum,
-            reps: exerciseRepsInput.value.trim(),
+            reps,
             completedSets: new Array(setsNum).fill(false),
-            lastSessionDate: obterChaveDoDiaAtual()
+            lastSessionDate: CM.todayKey()
         };
 
         workouts[activeTab].push(newExercise);
@@ -172,10 +162,11 @@ function setupFormListener() {
 
 // Ajuste rápido de carga (+1 / -1 kg)
 function adjustWeight(id, delta) {
+    resetarSessoesAntigas();
     workouts[activeTab] = workouts[activeTab].map(item => {
         if (item.id === id) {
             const current = parseFloat(item.weight) || 0;
-            const newWeight = Math.max(0, current + delta);
+            const newWeight = Math.min(1000, Math.max(0, current + delta));
             return { ...item, weight: Number(newWeight.toFixed(1)) };
         }
         return item;
@@ -186,9 +177,10 @@ function adjustWeight(id, delta) {
 
 // Alterna o status da série concluída
 function toggleSetCompleted(exerciseId, setIndex) {
+    resetarSessoesAntigas();
     workouts[activeTab] = workouts[activeTab].map(item => {
-        if (item.id === exerciseId) {
-            const updatedSets = [...(item.completedSets || new Array(parseInt(item.sets)).fill(false))];
+        if (item.id === exerciseId && Number.isInteger(setIndex) && setIndex >= 0 && setIndex < item.sets) {
+            const updatedSets = Array.from({ length: item.sets }, (_, index) => item.completedSets?.[index] === true);
             updatedSets[setIndex] = !updatedSets[setIndex];
             return { ...item, completedSets: updatedSets };
         }
@@ -212,6 +204,7 @@ function setupTimer() {
 
 function startTimer(seconds) {
     stopTimer();
+    const deadline = Date.now() + seconds * 1000;
     let remaining = seconds;
 
     const updateDisplay = () => {
@@ -223,7 +216,7 @@ function startTimer(seconds) {
     updateDisplay();
 
     timerInterval = setInterval(() => {
-        remaining--;
+        remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
         if (remaining <= 0) {
             stopTimer();
             timerDisplay.textContent = "🔥 BORA!";
@@ -266,7 +259,15 @@ function setupModalListeners() {
     formEdit?.addEventListener('submit', (e) => {
         e.preventDefault();
         const id = parseInt(editIdInput.value);
-        const newSets = parseInt(editSetsInput.value) || 4;
+        const newSets = Number(editSetsInput.value);
+        const name = editNameInput.value.trim();
+        const weight = Number(editWeightInput.value);
+        const reps = editRepsInput.value.trim();
+        if (editWeightInput.value === '' || !validSets(newSets) || !validLoad(weight) || !CM.validText(name, 120) || !CM.validText(reps, 40)) {
+            alert('Informe nome, carga, séries e repetições válidos.');
+            return;
+        }
+        resetarSessoesAntigas();
 
         workouts[activeTab] = workouts[activeTab].map(item => {
             if (item.id === id) {
@@ -280,10 +281,10 @@ function setupModalListeners() {
 
                 return {
                     ...item,
-                    name: editNameInput.value.trim(),
-                    weight: parseFloat(editWeightInput.value) || 0,
+                    name,
+                    weight,
                     sets: newSets,
-                    reps: editRepsInput.value.trim(),
+                    reps,
                     completedSets: currentCompleted
                 };
             }
@@ -307,11 +308,15 @@ function setupModalListeners() {
 
     formEditTab?.addEventListener('submit', (e) => {
         e.preventDefault();
-        tabNames[activeTab] = {
-            title: editTabTitleInput.value.trim(),
-            sub: editTabSubInput.value.trim()
-        };
-        localStorage.setItem('tabNames', JSON.stringify(tabNames));
+        const title = editTabTitleInput.value.trim();
+        const sub = editTabSubInput.value.trim();
+        if (!CM.validText(title, 60) || !CM.validText(sub, 100)) {
+            alert('Informe um nome e uma descrição válidos.');
+            return;
+        }
+        const updatedTabs = { ...tabNames, [activeTab]: { title, sub } };
+        if (!CM.writeJson('tabNames', updatedTabs)) return;
+        tabNames = updatedTabs;
         updateTabLabelsUI();
         modalTab.classList.add('hidden');
     });
@@ -344,7 +349,7 @@ function deleteExercise(id) {
 
 // Persistence
 function saveData() {
-    localStorage.setItem('workoutData', JSON.stringify(workouts));
+    return CM.writeJson('workoutData', workouts);
 }
 
 // Renderização Principal
@@ -370,22 +375,22 @@ function renderExercises() {
         let setsHTML = '';
         for (let i = 0; i < numSets; i++) {
             const isDone = completedSets[i] ? 'completed' : '';
-            setsHTML += `<button class="set-circle ${isDone}" data-set="${i}">${i + 1}</button>`;
+            setsHTML += `<button class="set-circle ${isDone}" data-set="${i}" aria-label="Série ${i + 1}" aria-pressed="${completedSets[i] === true}">${i + 1}</button>`;
         }
 
         card.innerHTML = `
             <div class="card-top">
                 <div class="exercise-info">
-                    <h5>${item.name}</h5>
+                    <h5></h5>
                 </div>
                 <div class="card-actions">
-                    <button class="btn-edit" title="Editar">✏️</button>
-                    <button class="btn-delete" title="Excluir">&times;</button>
+                    <button class="btn-edit" title="Editar" aria-label="Editar exercício">✏️</button>
+                    <button class="btn-delete" title="Excluir" aria-label="Excluir exercício">&times;</button>
                 </div>
             </div>
 
             <div class="load-controller">
-                <span>Carga atual: <strong>${item.weight} kg</strong> (${item.sets}x ${item.reps})</span>
+                <span class="load-description"></span>
                 <div class="quick-weight-btns">
                     <button class="btn-quick-w btn-minus">-1kg</button>
                     <button class="btn-quick-w btn-plus">+1kg</button>
@@ -401,10 +406,15 @@ function renderExercises() {
 
             <div class="exercise-history">
                 <span class="history-label">Histórico:</span>
-                ${gerarHtmlHistorico(item)}
             </div>
         `;
 
+        card.querySelector('h5').textContent = item.name;
+        const loadDescription = card.querySelector('.load-description');
+        const loadValue = document.createElement('strong');
+        loadValue.textContent = `${item.weight} kg`;
+        loadDescription.append('Carga atual: ', loadValue, ` (${item.sets}x ${item.reps})`);
+        card.querySelector('.exercise-history').appendChild(createHistory(item));
         // Eventos
         card.querySelector('.btn-edit').addEventListener('click', () => openEditModal(item.id));
         card.querySelector('.btn-delete').addEventListener('click', () => deleteExercise(item.id));
